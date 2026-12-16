@@ -818,10 +818,15 @@
       }
 
       inputEl.placeholder = placeholder;
-      chipsContainer.innerHTML = chips.map(c => 
-        `<button class="quick-chip" onclick="askQuickPrompt('${c.prompt.replace(/'/g, "\\'")}')">${c.icon} ${c.label}</button>`
+      chipsContainer.innerHTML = chips.map(c =>
+        `<button class="quick-chip" data-prompt="${escapeHtml(c.prompt)}">${c.icon} ${escapeHtml(c.label)}</button>`
       ).join("");
     }
+
+    document.getElementById("quickChipsBar").addEventListener("click", (e) => {
+      const chip = e.target.closest(".quick-chip[data-prompt]");
+      if (chip) askQuickPrompt(chip.dataset.prompt);
+    });
 
     // ─── Load Document Info ───
     let pollTimer = null;
@@ -855,7 +860,7 @@
           document.getElementById("entitiesCard").style.display = "block";
           const grid = document.getElementById("entityGrid");
           grid.innerHTML = doc.entities.map(e =>
-            `<div class="entity-pill">${e.type}: ${escapeHtml(e.value)}</div>`
+            `<div class="entity-pill">${escapeHtml(e.type)}: ${escapeHtml(e.value)}</div>`
           ).join("");
         }
       } catch (err) {

@@ -1,9 +1,11 @@
 import logging
+import os
 import threading
 from datetime import datetime, timezone
 
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from werkzeug.utils import secure_filename
 
 from ..extensions import db
 from ..models import Document, ExtractedText, Entity, Embedding, ChatHistory, AuditLog
@@ -22,7 +24,7 @@ def _allowed(filename):
 
 def _async_process_document(app, doc_id, file_bytes):
     with app.app_context():
-        doc = Document.query.get(doc_id)
+        doc = db.session.get(Document, doc_id)
         if doc:
             _process_document_sync(doc, file_bytes)
 
@@ -35,20 +37,21 @@ def upload_document():
     if "file" not in request.files:
         return jsonify({"error": "No file part in request"}), 400
     file = request.files["file"]
-    if file.filename == "":
+    safe_name = os.path.basename(file.filename or "").strip()
+    if not safe_name:
         return jsonify({"error": "No file selected"}), 400
-    if not _allowed(file.filename):
+    if not _allowed(safe_name):
         return jsonify({"error": f"Unsupported file type. Allowed: {sorted(ALLOWED_EXTENSIONS)}"}), 400
 
     file_bytes = file.read()
 
     blob_name, blob_url = blob_storage.upload_file(
-        file_bytes, file.filename, content_type=file.mimetype
+        file_bytes, safe_name, content_type=file.mimetype
     )
 
     doc = Document(
         user_id=user_id,
-        filename=file.filename,
+        filename=safe_name,
         blob_url=blob_url,
         status="processing",
     )
@@ -126,9 +129,8 @@ def _process_document_sync(doc, file_bytes):
 @jwt_required()
 def list_documents():
     user_id = get_jwt_identity()
-    page = request.args.get("page", 1, type=int)
-    per_page = request.args.get("per_page", 20, type=int)
-    per_page = min(per_page, 100)  # cap at 100
+    page = max(1, request.args.get("page", 1, type=int))
+    per_page = max(1, min(request.args.get("per_page", 20, type=int), 100))
 
     pagination = (
         Document.query.filter_by(user_id=user_id)
@@ -195,13 +197,26 @@ def reprocess_document(doc_id):
     if not doc:
         return jsonify({"error": "Document not found"}), 404
 
+    try:
+        blob_name = doc.blob_url.rsplit("/", 1)[-1]
+        file_bytes = blob_storage.download_file(blob_name)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Reprocess failed: could not load file for doc %s: %s", doc.id, exc)
+        return jsonify({"error": "Original document file is unavailable for reprocessing"}), 404
+
+    # Clear prior extracted text, entities, and embeddings so reprocessing stays idempotent.
+    Embedding.query.filter_by(document_id=doc.id).delete()
+    Entity.query.filter_by(document_id=doc.id).delete()
+    ExtractedText.query.filter_by(document_id=doc.id).delete()
+
     doc.status = "processing"
     db.session.commit()
 
-    blob_name = doc.blob_url.rsplit("/", 1)[-1]
-    file_bytes = blob_storage.download_file(blob_name)
     app = current_app._get_current_object()
-    threading.Thread(target=_async_process_document, args=(app, doc.id, file_bytes), daemon=True).start()
+    if app.config.get("TESTING"):
+        _process_document_sync(doc, file_bytes)
+    else:
+        threading.Thread(target=_async_process_document, args=(app, doc.id, file_bytes), daemon=True).start()
     return jsonify(doc.to_dict())
 
 
@@ -232,9 +247,10 @@ def download_document(doc_id):
     }
     ct = content_types.get(ext, "application/octet-stream")
 
+    download_name = secure_filename(doc.filename) or f"document.{ext or 'bin'}"
     return Response(
         file_bytes,
         mimetype=ct,
-        headers={"Content-Disposition": f'attachment; filename="{doc.filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="{download_name}"'},
     )
 

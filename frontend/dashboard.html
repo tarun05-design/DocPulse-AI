@@ -191,6 +191,8 @@
         <div class="page-loader"><div class="spinner-ring"></div>Loading…</div>
       </div>
     </div>
+  </div>
+
   <!-- Site Footer -->
   <footer class="site-footer">
     <div class="footer-inner">
@@ -217,7 +219,7 @@
     const hour = new Date().getHours();
     const greetWord = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
     document.getElementById("greeting").innerHTML =
-      `${greetWord}, <strong>${user ? user.name : "there"}</strong>. Here's your document overview.`;
+      `${greetWord}, <strong>${_escHtml(user ? user.name : "there")}</strong>. Here's your document overview.`;
 
     function buildProgressBar(count, total, color) {
       const pct = total > 0 ? (count / total * 100) : 0;
@@ -330,10 +332,10 @@
               <tbody>
                 ${d.recent_documents.map(doc => `
                   <tr>
-                    <td style="font-weight:500;">${doc.filename}</td>
-                    <td><span class="badge">${doc.doc_type || "unknown"}</span></td>
-                    <td><span class="badge ${doc.status}">${doc.status}</span></td>
-                    <td><a href="chat.html?doc=${doc.id}" style="font-size:0.85rem;font-weight:500;">Chat →</a></td>
+                    <td style="font-weight:500;">${_escHtml(doc.filename)}</td>
+                    <td><span class="badge">${_escHtml(doc.doc_type || "unknown")}</span></td>
+                    <td><span class="badge ${_escHtml(doc.status)}">${_escHtml(doc.status)}</span></td>
+                    <td><a href="chat.html?doc=${encodeURIComponent(doc.id)}" style="font-size:0.85rem;font-weight:500;">Chat →</a></td>
                   </tr>
                 `).join("")}
               </tbody>
@@ -349,7 +351,7 @@
           `;
         }
       } catch (e) {
-        document.getElementById("statGrid").innerHTML = `<p class="error">${e.message}</p>`;
+        document.getElementById("statGrid").innerHTML = `<p class="error">${_escHtml(e.message)}</p>`;
       }
     }
 

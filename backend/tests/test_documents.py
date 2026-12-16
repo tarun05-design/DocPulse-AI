@@ -132,3 +132,44 @@ class TestUploadDocument:
         )
         assert res.status_code == 400
         assert "Unsupported" in res.get_json()["error"]
+
+
+class TestReprocessDocument:
+    def test_reprocess_does_not_duplicate_children(self, client, auth_headers, sample_user, app):
+        with app.app_context():
+            doc = _make_doc(sample_user["id"], filename="notes.txt")
+            doc_id = doc.id
+
+        with patch("app.services.blob_storage._local_download", return_value=b"Invoice #100\nAmount Due: $250.00\nDate: 2026-01-01"):
+            res1 = client.post(f"/api/documents/{doc_id}/reprocess", headers=auth_headers)
+            assert res1.status_code == 200
+            res2 = client.post(f"/api/documents/{doc_id}/reprocess", headers=auth_headers)
+            assert res2.status_code == 200
+
+        with app.app_context():
+            assert ExtractedText.query.filter_by(document_id=doc_id).count() == 1
+            entities = Entity.query.filter_by(document_id=doc_id).all()
+            assert len(entities) == 2  # 1 date + 1 amount, not duplicated
+            assert Embedding.query.filter_by(document_id=doc_id).count() == 1
+
+    def test_reprocess_missing_blob_returns_404(self, client, auth_headers, sample_user, app):
+        with app.app_context():
+            doc = _make_doc(sample_user["id"], filename="missing.txt")
+            doc_id = doc.id
+
+        with patch("app.services.blob_storage._local_download", side_effect=FileNotFoundError("gone")):
+            res = client.post(f"/api/documents/{doc_id}/reprocess", headers=auth_headers)
+            assert res.status_code == 404
+            assert "unavailable" in res.get_json()["error"].lower()
+
+
+class TestMalformedJson:
+    def test_invalid_json_returns_json_error(self, client):
+        res = client.post(
+            "/api/auth/register",
+            data="{not-valid-json",
+            content_type="application/json",
+        )
+        assert res.status_code == 400
+        assert res.is_json
+        assert "error" in res.get_json()

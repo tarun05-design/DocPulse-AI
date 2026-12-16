@@ -1,5 +1,6 @@
 """Unit tests for backend services (non-network, non-model tests)."""
 import json
+from unittest.mock import patch
 import numpy as np
 
 
@@ -109,3 +110,65 @@ class TestSafeJson:
         result = _safe_json("this is not json at all")
         assert result["doc_type"] == "other"
         assert "this is not json" in result["summary"]
+
+    def test_preserves_json_word_and_prose_wrapped(self):
+        from app.services.gemini_service import _safe_json
+        text = 'Sure! Here is the output:\n```json\r\n{"doc_type": "report", "summary": "Exports json payloads"}\r\n```'
+        result = _safe_json(text)
+        assert result["doc_type"] == "report"
+        assert result["summary"] == "Exports json payloads"
+
+
+class TestOcrAndEmbeddingsRegressions:
+    def test_ocr_image_and_layout_safe_when_models_absent(self, app):
+        import io
+        from PIL import Image
+        from app.services import ocr_pipeline
+
+        buf = io.BytesIO()
+        Image.new("RGB", (32, 32), color="white").save(buf, format="PNG")
+        img_bytes = buf.getvalue()
+
+        with app.app_context():
+            with patch.object(ocr_pipeline, "_get_trocr_pipeline", return_value=None):
+                assert isinstance(ocr_pipeline._ocr_image(img_bytes), str)
+            layout = ocr_pipeline.extract_layout(img_bytes, is_image=True)
+            assert layout == {"tokens": [], "boxes": []}
+
+    def test_docx_extracts_tables(self):
+        import io
+        from docx import Document as DocxDocument
+        from app.services.ocr_pipeline import _extract_docx_text
+
+        doc = DocxDocument()
+        doc.add_paragraph("Header Paragraph")
+        table = doc.add_table(rows=1, cols=2)
+        table.cell(0, 0).text = "Total Due"
+        table.cell(0, 1).text = "$420.00"
+        buf = io.BytesIO()
+        doc.save(buf)
+
+        text = _extract_docx_text(buf.getvalue())
+        assert "Header Paragraph" in text
+        assert "Total Due | $420.00" in text
+
+    def test_top_k_chunks_handles_empty_vectors_and_stopwords(self):
+        from types import SimpleNamespace
+        from app.services import embeddings
+
+        rows = [
+            SimpleNamespace(chunk_text="what is the of in this", vector="[]"),
+            SimpleNamespace(chunk_text="Indemnification clause applies to vendor.", vector="[]"),
+        ]
+        with patch.object(embeddings, "embed_query", return_value=np.array([1.0, 0.0])):
+            hits = embeddings.top_k_chunks("what is the indemnification?", rows, k=1)
+        assert hits == ["Indemnification clause applies to vendor."]
+
+    def test_format_utc_aware_and_naive(self):
+        from datetime import datetime, timezone
+        from app.models import _format_utc
+
+        naive = datetime(2026, 12, 16, 10, 0, 0)
+        aware = datetime(2026, 12, 16, 10, 0, 0, tzinfo=timezone.utc)
+        assert _format_utc(naive) == "2026-12-16T10:00:00Z"
+        assert _format_utc(aware) == "2026-12-16T10:00:00Z"

@@ -14,7 +14,7 @@ MIN_PASSWORD_LENGTH = 6
 
 @auth_bp.post("/register")
 def register():
-    data = request.get_json(force=True) or {}
+    data = request.get_json(silent=True) or {}
     name = data.get("name", "").strip()
     email = data.get("email", "").strip().lower()
     password = data.get("password", "")
@@ -45,7 +45,7 @@ def register():
 
 @auth_bp.post("/login")
 def login():
-    data = request.get_json(force=True) or {}
+    data = request.get_json(silent=True) or {}
     email = data.get("email", "").strip().lower()
     password = data.get("password", "")
 
@@ -79,7 +79,7 @@ def update_profile():
     if not user:
         return jsonify({"error": "User not found"}), 404
 
-    data = request.get_json(force=True) or {}
+    data = request.get_json(silent=True) or {}
     name = data.get("name", "").strip()
 
     if not name:
@@ -101,7 +101,7 @@ def change_password():
     if not user:
         return jsonify({"error": "User not found"}), 404
 
-    data = request.get_json(force=True) or {}
+    data = request.get_json(silent=True) or {}
     current_password = data.get("current_password", "")
     new_password = data.get("new_password", "")
 

@@ -36,6 +36,10 @@ def create_app(config_class=Config):
     def health():
         return jsonify({"status": "ok", "service": "DocPulse AI backend"})
 
+    @app.errorhandler(400)
+    def bad_request(_e):
+        return jsonify({"error": "Invalid request payload"}), 400
+
     @app.errorhandler(404)
     def not_found(_e):
         return jsonify({"error": "Resource not found"}), 404
@@ -52,16 +56,17 @@ def create_app(config_class=Config):
     with app.app_context():
         db.create_all()
 
-    def _prewarm(app_obj):
-        with app_obj.app_context():
-            try:
-                from .services import embeddings
-                embeddings._get_model()
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Model pre-warming background task: %s", exc)
+    if not app.config.get("TESTING"):
+        def _prewarm(app_obj):
+            with app_obj.app_context():
+                try:
+                    from .services import embeddings
+                    embeddings._get_model()
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Model pre-warming background task: %s", exc)
 
-    import threading
-    threading.Thread(target=_prewarm, args=(app,), daemon=True).start()
+        import threading
+        threading.Thread(target=_prewarm, args=(app,), daemon=True).start()
 
     logger.info("DocPulse AI backend started")
     return app

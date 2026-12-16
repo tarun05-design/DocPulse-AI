@@ -22,7 +22,7 @@ def chat_with_document(doc_id):
     if doc.status != "processed":
         return jsonify({"error": f"Document is not ready yet (status: {doc.status})"}), 409
 
-    data = request.get_json(force=True) or {}
+    data = request.get_json(silent=True) or {}
     question = data.get("question", "").strip()
     if not question:
         return jsonify({"error": "question is required"}), 400

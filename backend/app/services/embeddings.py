@@ -93,36 +93,55 @@ def top_k_chunks(query, embedding_rows, k=4):
 
     query_vec = embed_query(query)
 
-    # Fallback to zero-RAM keyword relevance scoring if model is unavailable
-    if query_vec is None:
-        import re
-        query_words = set(re.findall(r"\w+", query.lower()))
-        if query_words:
-            scored = []
-            for row in embedding_rows:
-                chunk_words = set(re.findall(r"\w+", row.chunk_text.lower()))
-                overlap = len(query_words.intersection(chunk_words))
-                scored.append((overlap, row.chunk_text))
-            scored.sort(key=lambda x: x[0], reverse=True)
-            results = [text for score, text in scored[:k] if score > 0]
-            if results:
-                return results
-        return [row.chunk_text for row in embedding_rows[:k]]
+    # Filter rows with matching-dimension vectors; fall back to keyword search if missing.
+    if query_vec is not None:
+        valid_rows = []
+        vectors = []
+        expected_dim = len(query_vec)
+        for row in embedding_rows:
+            try:
+                vec = json.loads(row.vector)
+            except Exception:
+                vec = []
+            if isinstance(vec, list) and len(vec) == expected_dim:
+                valid_rows.append(row)
+                vectors.append(vec)
 
-    try:
-        matrix = np.array([json.loads(row.vector) for row in embedding_rows])
-        query_norm = np.linalg.norm(query_vec)
-        matrix_norms = np.linalg.norm(matrix, axis=1)
+        if valid_rows:
+            try:
+                matrix = np.array(vectors)
+                query_norm = np.linalg.norm(query_vec)
+                matrix_norms = np.linalg.norm(matrix, axis=1)
 
-        denoms = query_norm * matrix_norms
-        denoms[denoms == 0] = 1e-10  # avoid div zero
+                denoms = query_norm * matrix_norms
+                denoms[denoms == 0] = 1e-10  # avoid div zero
 
-        sims = np.dot(matrix, query_vec) / denoms
-        top_indices = np.argsort(sims)[::-1][:k]
-        return [embedding_rows[idx].chunk_text for idx in top_indices]
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Vector search failed (%s), falling back to list iteration", exc)
-        return [row.chunk_text for row in embedding_rows[:k]]
+                sims = np.dot(matrix, query_vec) / denoms
+                top_indices = np.argsort(sims)[::-1][:k]
+                return [valid_rows[idx].chunk_text for idx in top_indices]
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Vector search failed (%s), falling back to keyword search", exc)
+
+    import re
+    stopwords = {
+        "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has",
+        "have", "how", "in", "is", "it", "its", "of", "on", "or", "that", "the",
+        "this", "to", "was", "were", "what", "when", "where", "which", "who",
+        "will", "with", "about", "does", "do", "can", "could", "would", "should",
+    }
+    raw_words = re.findall(r"\w+", query.lower())
+    query_words = {w for w in raw_words if len(w) > 1 and w not in stopwords} or set(raw_words)
+    if query_words:
+        scored = []
+        for row in embedding_rows:
+            chunk_words = set(re.findall(r"\w+", row.chunk_text.lower()))
+            overlap = len(query_words.intersection(chunk_words))
+            scored.append((overlap, row.chunk_text))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        results = [text for score, text in scored[:k] if score > 0]
+        if results:
+            return results
+    return [row.chunk_text for row in embedding_rows[:k]]
 
 
 def _cosine_sim(a, b):

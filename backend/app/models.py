@@ -8,6 +8,15 @@ def _utcnow():
     return datetime.now(timezone.utc)
 
 
+def _format_utc(dt):
+    """Serialize naive or aware datetimes cleanly as ISO-8601 UTC ending with 'Z'."""
+    if not dt:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None).isoformat() + "Z"
+    return dt.isoformat() + "Z"
+
+
 def gen_uuid():
     return str(uuid.uuid4())
 
@@ -64,7 +73,7 @@ class Document(db.Model):
             "summary": self.summary,
             "risks": self.risks,
             "action_items": self.action_items,
-            "uploaded_at": (self.uploaded_at.isoformat() + "Z") if self.uploaded_at else None,
+            "uploaded_at": _format_utc(self.uploaded_at),
         }
 
 
@@ -113,7 +122,7 @@ class ChatHistory(db.Model):
             "id": self.id,
             "question": self.question,
             "answer": self.answer,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "created_at": _format_utc(self.created_at),
         }
 
 

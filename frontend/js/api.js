@@ -22,9 +22,25 @@ function clearSession() {
   localStorage.removeItem("docpulse_user");
 }
 
+function _escHtml(str) {
+  if (str === null || str === undefined) return "";
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
 function getUser() {
   const raw = localStorage.getItem("docpulse_user");
-  return raw ? JSON.parse(raw) : null;
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    localStorage.removeItem("docpulse_user");
+    return null;
+  }
 }
 
 function requireAuth() {
@@ -40,7 +56,8 @@ async function confirmLogout(e) {
   if (e) e.preventDefault();
   const confirmed = await showConfirm(
     "Log Out of DocPulse AI?",
-    "Are you sure you want to end your session?"
+    "Are you sure you want to end your session?",
+    "Log Out"
   );
   if (confirmed) {
     clearSession();
@@ -71,8 +88,8 @@ function renderNavbar() {
         </button>
         <div class="profile-menu" id="profileDropdownMenu">
           <div class="profile-menu-header">
-            <div class="name">${user.name || "User"}</div>
-            <div class="email" title="${user.email || ''}">${user.email || ""}</div>
+            <div class="name">${_escHtml(user.name || "User")}</div>
+            <div class="email" title="${_escHtml(user.email || "")}">${_escHtml(user.email || "")}</div>
           </div>
           <a href="dashboard.html" class="profile-item">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
@@ -138,7 +155,7 @@ function showToast(message, type = "info", duration = 4000) {
   toast.className = `toast ${type}`;
 
   const icons = { success: "✓", error: "✕", info: "ℹ" };
-  toast.innerHTML = `<span>${icons[type] || "ℹ"}</span><span>${message}</span>`;
+  toast.innerHTML = `<span>${icons[type] || "ℹ"}</span><span>${_escHtml(message)}</span>`;
 
   container.appendChild(toast);
 
@@ -150,17 +167,17 @@ function showToast(message, type = "info", duration = 4000) {
 
 // ─── Confirm Dialog ───
 
-function showConfirm(title, message) {
+function showConfirm(title, message, confirmLabel = "Delete") {
   return new Promise((resolve) => {
     const overlay = document.createElement("div");
     overlay.className = "dialog-overlay";
     overlay.innerHTML = `
       <div class="dialog-box">
-        <h3>${title}</h3>
-        <p>${message}</p>
+        <h3>${_escHtml(title)}</h3>
+        <p>${_escHtml(message)}</p>
         <div class="dialog-actions">
           <button class="secondary" id="dialogCancel">Cancel</button>
-          <button class="danger" id="dialogConfirm">Delete</button>
+          <button class="danger" id="dialogConfirm">${_escHtml(confirmLabel)}</button>
         </div>
       </div>
     `;
@@ -254,10 +271,16 @@ const Api = {
     apiRequest(`/documents/${id}/reprocess`, { method: "POST" }),
   downloadDocument: (id, filename) => {
     const token = getToken();
-    fetch(`${API_BASE}/documents/${id}/download`, {
+    return fetch(`${API_BASE}/documents/${id}/download`, {
       headers: token ? { "Authorization": `Bearer ${token}` } : {}
     })
     .then(res => {
+      if (res.status === 401) {
+        clearSession();
+        showToast("Session expired. Please sign in again.", "error");
+        setTimeout(() => (window.location.href = "login.html"), 1500);
+        throw new Error("Session expired");
+      }
       if (!res.ok) throw new Error("Download failed");
       return res.blob();
     })

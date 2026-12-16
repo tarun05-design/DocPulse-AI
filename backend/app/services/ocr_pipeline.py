@@ -29,6 +29,11 @@ _layout_pipeline = None
 
 def _get_trocr_pipeline():
     global _trocr_pipeline
+    try:
+        if current_app.config.get("DISABLE_HEAVY_MODELS", True):
+            return None
+    except Exception:
+        pass
     if _trocr_pipeline is None:
         try:
             from transformers import pipeline
@@ -65,12 +70,17 @@ def _extract_pdf_text_layer(file_bytes):
 
 
 def _extract_docx_text(file_bytes):
-    """Extract text from a DOCX file using python-docx."""
+    """Extract text from paragraphs and tables in a DOCX file using python-docx."""
     try:
         from docx import Document
         doc = Document(io.BytesIO(file_bytes))
-        paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
-        return "\n".join(paragraphs)
+        blocks = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+        for table in doc.tables:
+            for row in table.rows:
+                cells = [" ".join(c.text.split()) for c in row.cells]
+                if any(cells):
+                    blocks.append(" | ".join(cells))
+        return "\n".join(blocks)
     except Exception as exc:  # noqa: BLE001
         logger.warning("DOCX extraction failed: %s", exc)
         return ""
@@ -96,6 +106,8 @@ def _ocr_image(file_bytes):
             pass
 
         ocr = _get_trocr_pipeline()
+        if ocr is None:
+            return ""
         result = ocr(image)
         # transformers pipeline returns [{"generated_text": "..."}]
         if isinstance(result, list) and result:
@@ -117,7 +129,10 @@ def extract_layout(file_bytes, is_image=True):
         # Avoid blocking document processing if heavy HF models aren't cached locally
         if current_app.config.get("DISABLE_HEAVY_MODELS", True):
             return {"tokens": [], "boxes": []}
-        processor, _model = _get_layout_pipeline()
+        layout_pipe = _get_layout_pipeline()
+        if layout_pipe is None:
+            return {"tokens": [], "boxes": []}
+        processor, _model = layout_pipe
         image = Image.open(io.BytesIO(file_bytes)).convert("RGB")
         encoding = processor(image, return_tensors="pt")
         tokens = processor.tokenizer.convert_ids_to_tokens(encoding["input_ids"][0])
