@@ -17,7 +17,21 @@ from flask import current_app
 
 logger = logging.getLogger(__name__)
 
-FALLBACK_MODELS = ["gemini-flash-latest", "gemini-2.0-flash", "gemini-2.0-flash-lite"]
+FALLBACK_MODELS = [
+    "gemini-2.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-flash-lite-latest",
+]
+# Legacy aliases/retired models that either 404 or hang in google-generativeai.
+DEPRECATED_OR_SLOW_MODELS = {
+    "gemini-flash-latest",
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite",
+}
+GEMINI_REQUEST_TIMEOUT = 12
+_cached_working_model = None
 
 
 def _get_model(model_name=None):
@@ -26,35 +40,50 @@ def _get_model(model_name=None):
         return None
     try:
         import google.generativeai as genai
-        genai.configure(api_key=api_key)
-        target = model_name or current_app.config.get("GEMINI_MODEL", "gemini-flash-latest")
+        genai.configure(api_key=api_key, transport="rest")
+        target = model_name or _cached_working_model or current_app.config.get("GEMINI_MODEL", "gemini-2.5-flash-lite")
         return genai.GenerativeModel(target)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Failed to initialize GenerativeModel: %s", exc)
         return None
 
 
+def _candidate_models():
+    configured = (current_app.config.get("GEMINI_MODEL") or "").strip()
+    candidates = []
+    if _cached_working_model:
+        candidates.append(_cached_working_model)
+    if configured and configured not in DEPRECATED_OR_SLOW_MODELS and configured not in candidates:
+        candidates.append(configured)
+    for fb in FALLBACK_MODELS:
+        if fb not in candidates:
+            candidates.append(fb)
+    return candidates[:3]
+
+
 def _generate_content_with_fallback(prompt):
-    """Executes prompt on configured Gemini model with automatic fallback if model name fails."""
-    model = _get_model()
-    if model is None:
+    """Executes prompt on configured Gemini model with fast REST timeout and fallback."""
+    global _cached_working_model
+    api_key = current_app.config.get("GEMINI_API_KEY", "")
+    if not api_key or len(api_key.strip()) < 5:
         raise RuntimeError("GEMINI_API_KEY is not set or is invalid.")
 
-    models_to_try = [current_app.config.get("GEMINI_MODEL", "gemini-flash-latest")]
-    for fb in FALLBACK_MODELS:
-        if fb not in models_to_try:
-            models_to_try.append(fb)
-
     last_error = None
-    for m_name in models_to_try:
+    for m_name in _candidate_models():
         try:
             m = _get_model(m_name)
             if m is None:
                 continue
-            response = m.generate_content(prompt)
+            response = m.generate_content(
+                prompt,
+                request_options={"timeout": GEMINI_REQUEST_TIMEOUT},
+            )
+            _cached_working_model = m_name
             return response.text
         except Exception as exc:  # noqa: BLE001
             last_error = exc
+            if _cached_working_model == m_name:
+                _cached_working_model = None
             logger.warning("Gemini model '%s' failed (%s), trying next fallback...", m_name, exc)
 
     raise last_error or RuntimeError("No working Gemini model available.")

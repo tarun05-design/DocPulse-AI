@@ -61,11 +61,8 @@ def upload_document():
     db.session.add(AuditLog(user_id=user_id, action="upload", details=f"document {doc.id} uploaded"))
     db.session.commit()
 
-    app = current_app._get_current_object()
-    if app.config.get("TESTING"):
-        _process_document_sync(doc, file_bytes)
-    else:
-        threading.Thread(target=_async_process_document, args=(app, doc.id, file_bytes), daemon=True).start()
+    # Run inline so hosted workers/restarts never orphan background daemon threads.
+    _process_document_sync(doc, file_bytes)
 
     return jsonify(doc.to_dict()), 201
 
@@ -82,10 +79,10 @@ def _stringify_field(val):
 
 
 def _process_document_sync(doc, file_bytes):
-    doc.status = "processing"
-    db.session.commit()
-
     try:
+        doc.status = "processing"
+        db.session.commit()
+
         extraction = ocr_pipeline.process_document(file_bytes, doc.filename)
         raw_text = extraction["raw_text"]
 
@@ -118,11 +115,14 @@ def _process_document_sync(doc, file_bytes):
     except Exception as exc:  # noqa: BLE001
         logger.exception("Processing failed for document %s: %s", doc.id, exc)
         db.session.rollback()
-        doc.status = "failed"
-        doc.summary = f"Processing failed: {exc}"
-        doc.risks = "Processing error"
-        doc.action_items = "Processing error"
-        db.session.commit()
+        try:
+            doc.status = "failed"
+            doc.summary = f"Processing failed: {exc}"
+            doc.risks = "Processing error"
+            doc.action_items = "Processing error"
+            db.session.commit()
+        except Exception:  # noqa: BLE001
+            db.session.rollback()
 
 
 @documents_bp.get("")
@@ -152,6 +152,20 @@ def get_document(doc_id):
     doc = Document.query.filter_by(id=doc_id, user_id=user_id).first()
     if not doc:
         return jsonify({"error": "Document not found"}), 404
+
+    # Recover documents orphaned in 'processing' by earlier worker restarts (>90s).
+    if doc.status in ("processing", "uploaded") and doc.uploaded_at:
+        uploaded_utc = (
+            doc.uploaded_at.replace(tzinfo=timezone.utc)
+            if doc.uploaded_at.tzinfo is None
+            else doc.uploaded_at.astimezone(timezone.utc)
+        )
+        if (datetime.now(timezone.utc) - uploaded_utc).total_seconds() > 90:
+            doc.status = "failed"
+            doc.summary = "Document processing was interrupted or timed out. Click Retry Analysis to run again."
+            doc.risks = "Processing interrupted"
+            doc.action_items = "Click Retry Analysis to reprocess this document."
+            db.session.commit()
 
     result = doc.to_dict()
     result["entities"] = [
@@ -212,11 +226,7 @@ def reprocess_document(doc_id):
     doc.status = "processing"
     db.session.commit()
 
-    app = current_app._get_current_object()
-    if app.config.get("TESTING"):
-        _process_document_sync(doc, file_bytes)
-    else:
-        threading.Thread(target=_async_process_document, args=(app, doc.id, file_bytes), daemon=True).start()
+    _process_document_sync(doc, file_bytes)
     return jsonify(doc.to_dict())
 
 

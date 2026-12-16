@@ -830,6 +830,20 @@
 
     // ─── Load Document Info ───
     let pollTimer = null;
+    let pollCount = 0;
+
+    async function retryProcessing() {
+      const sumEl = document.getElementById("docSummary");
+      sumEl.innerHTML = `<div style="display:flex;align-items:center;gap:8px;color:var(--accent-amber);"><div class="spinner-ring" style="width:14px;height:14px;"></div> Reprocessing document…</div>`;
+      pollCount = 0;
+      try {
+        await Api.reprocessDocument(docId);
+        await loadDoc();
+      } catch (err) {
+        sumEl.innerHTML = `<p class="sidebar-para" style="color:#fca5a5;">Reprocess failed: ${escapeHtml(err.message)}</p>`;
+        showToast("Reprocess failed: " + err.message, "error");
+      }
+    }
 
     async function loadDoc() {
       if (pollTimer) clearTimeout(pollTimer);
@@ -846,11 +860,28 @@
         statusTag.className = `pill-badge status-${doc.status}`;
 
         if (doc.status === "processing" || doc.status === "uploaded") {
-          document.getElementById("docSummary").innerHTML = `<div style="display:flex;align-items:center;gap:8px;color:var(--accent-amber);"><div class="spinner-ring" style="width:14px;height:14px;"></div> Analyzing text layer…</div>`;
-          document.getElementById("docRisks").innerHTML = "Evaluating compliance rules…";
-          document.getElementById("docActions").innerHTML = "Extracting action items…";
-          pollTimer = setTimeout(loadDoc, 2000);
+          pollCount += 1;
+          if (pollCount > 20) {
+            document.getElementById("docSummary").innerHTML = `
+              <p class="sidebar-para" style="color:var(--accent-amber);">Processing is taking longer than expected.</p>
+              <button class="quick-chip" style="margin-top:8px;" onclick="retryProcessing()">↻ Retry Analysis</button>
+            `;
+          } else {
+            document.getElementById("docSummary").innerHTML = `<div style="display:flex;align-items:center;gap:8px;color:var(--accent-amber);"><div class="spinner-ring" style="width:14px;height:14px;"></div> Analyzing text layer…</div>`;
+            document.getElementById("docRisks").innerHTML = "Evaluating compliance rules…";
+            document.getElementById("docActions").innerHTML = "Extracting action items…";
+            pollTimer = setTimeout(loadDoc, 2000);
+          }
+        } else if (doc.status === "failed") {
+          pollCount = 0;
+          document.getElementById("docSummary").innerHTML = `
+            ${formatSidebarContent(doc.summary)}
+            <button class="quick-chip" style="margin-top:10px;" onclick="retryProcessing()">↻ Retry Analysis</button>
+          `;
+          document.getElementById("docRisks").innerHTML = formatSidebarContent(doc.risks);
+          document.getElementById("docActions").innerHTML = formatSidebarContent(doc.action_items);
         } else {
+          pollCount = 0;
           document.getElementById("docSummary").innerHTML = formatSidebarContent(doc.summary);
           document.getElementById("docRisks").innerHTML = formatSidebarContent(doc.risks);
           document.getElementById("docActions").innerHTML = formatSidebarContent(doc.action_items);
