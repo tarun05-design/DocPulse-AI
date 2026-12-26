@@ -62,28 +62,58 @@ def _get_layout_pipeline():
     return _layout_pipeline
 
 
-def _extract_pdf_text_layer(file_bytes):
+def _extract_pdf_details(file_bytes):
     reader = PdfReader(io.BytesIO(file_bytes))
-    pages = [page.extract_text() or "" for page in reader.pages]
-    text = "\n".join(pages).strip()
+    page_texts = [page.extract_text() or "" for page in reader.pages]
+    text = "\n".join(page_texts).strip()
+    layout = {
+        "method": "pypdf",
+        "page_count": len(page_texts),
+        "pages": [
+            {"page": idx, "char_count": len(pt.strip())}
+            for idx, pt in enumerate(page_texts, start=1)
+        ],
+    }
+    return text, layout
+
+
+def _extract_pdf_text_layer(file_bytes):
+    text, _layout = _extract_pdf_details(file_bytes)
     return text
+
+
+def _extract_docx_details(file_bytes):
+    """Extract text, layout counts, and structured table rows from a DOCX file."""
+    try:
+        from docx import Document
+        doc = Document(io.BytesIO(file_bytes))
+        paragraphs = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+        blocks = list(paragraphs)
+        tables_data = []
+        for t_idx, table in enumerate(doc.tables, start=1):
+            rows_list = []
+            for row in table.rows:
+                cells = [" ".join(c.text.split()) for c in row.cells]
+                if any(cells):
+                    rows_list.append(cells)
+                    blocks.append(" | ".join(cells))
+            if rows_list:
+                tables_data.append({"table_index": t_idx, "rows": rows_list})
+        layout = {
+            "method": "python-docx",
+            "paragraph_count": len(paragraphs),
+            "table_count": len(tables_data),
+        }
+        return "\n".join(blocks), layout, tables_data
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("DOCX extraction failed: %s", exc)
+        return "", {"method": "python-docx", "error": str(exc)}, []
 
 
 def _extract_docx_text(file_bytes):
     """Extract text from paragraphs and tables in a DOCX file using python-docx."""
-    try:
-        from docx import Document
-        doc = Document(io.BytesIO(file_bytes))
-        blocks = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
-        for table in doc.tables:
-            for row in table.rows:
-                cells = [" ".join(c.text.split()) for c in row.cells]
-                if any(cells):
-                    blocks.append(" | ".join(cells))
-        return "\n".join(blocks)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("DOCX extraction failed: %s", exc)
-        return ""
+    text, _layout, _tables = _extract_docx_details(file_bytes)
+    return text
 
 
 def _extract_txt(file_bytes):
@@ -119,25 +149,47 @@ def _ocr_image(file_bytes):
 
 
 def extract_layout(file_bytes, is_image=True):
-    """Best-effort structural layout extraction via LayoutLMv3.
-    Returns a JSON-serializable dict; falls back to empty structure on failure
-    (layout extraction is an enhancement, not a hard requirement for text extraction).
+    """Structural & spatial layout extraction.
+    When DISABLE_HEAVY_MODELS=false and LayoutLMv3 is installed, runs the
+    LayoutLMv3 token-classification model on the image and returns tokens,
+    bounding boxes, and predicted layout labels. Otherwise records basic image
+    metadata without loading heavy PyTorch weights.
     """
     try:
         if not is_image:
             return {"tokens": [], "boxes": []}
-        # Avoid blocking document processing if heavy HF models aren't cached locally
+        image = Image.open(io.BytesIO(file_bytes)).convert("RGB")
+        width, height = image.size
         if current_app.config.get("DISABLE_HEAVY_MODELS", True):
-            return {"tokens": [], "boxes": []}
+            return {"method": "image_metadata", "width": width, "height": height, "tokens": [], "boxes": []}
         layout_pipe = _get_layout_pipeline()
         if layout_pipe is None:
-            return {"tokens": [], "boxes": []}
-        processor, _model = layout_pipe
-        image = Image.open(io.BytesIO(file_bytes)).convert("RGB")
+            return {"method": "image_metadata", "width": width, "height": height, "tokens": [], "boxes": []}
+        processor, model = layout_pipe
         encoding = processor(image, return_tensors="pt")
+        try:
+            import torch
+            with torch.no_grad():
+                outputs = model(**encoding)
+        except ImportError:
+            outputs = model(**encoding)
         tokens = processor.tokenizer.convert_ids_to_tokens(encoding["input_ids"][0])
         boxes = encoding["bbox"][0].tolist() if "bbox" in encoding else []
-        return {"tokens": tokens, "boxes": boxes}
+        if hasattr(outputs, "logits"):
+            raw_pred = outputs.logits.argmax(-1)[0]
+            pred_ids = raw_pred.tolist() if hasattr(raw_pred, "tolist") else list(raw_pred)
+        else:
+            pred_ids = []
+        id2label = getattr(getattr(model, "config", None), "id2label", {}) or {}
+        labels = [id2label.get(pid, str(pid)) for pid in pred_ids]
+        return {
+            "method": "layoutlmv3",
+            "width": width,
+            "height": height,
+            "tokens": tokens,
+            "boxes": boxes,
+            "predicted_labels": labels,
+        }
     except Exception as exc:  # noqa: BLE001
         logger.warning("Layout extraction failed: %s", exc)
         return {"error": str(exc), "tokens": [], "boxes": []}
@@ -149,6 +201,7 @@ def process_document(file_bytes, filename):
         {
           "raw_text": str,
           "layout_json": str,
+          "tables_json": str,
           "doc_type_hint": str
         }
     """
@@ -159,17 +212,15 @@ def process_document(file_bytes, filename):
 
     raw_text = ""
     layout = {"tokens": [], "boxes": []}
+    tables_data = []
 
     if is_pdf:
-        raw_text = _extract_pdf_text_layer(file_bytes)
-        if not raw_text:
-            # Scanned PDF with no text layer — would need pdf2image + OCR per page.
-            # Kept as a documented extension point rather than bundling poppler here.
-            raw_text = ""
+        raw_text, layout = _extract_pdf_details(file_bytes)
     elif is_docx:
-        raw_text = _extract_docx_text(file_bytes)
+        raw_text, layout, tables_data = _extract_docx_details(file_bytes)
     elif is_txt:
         raw_text = _extract_txt(file_bytes)
+        layout = {"method": "plain-text", "line_count": len(raw_text.splitlines())}
     else:
         raw_text = _ocr_image(file_bytes)
         layout = extract_layout(file_bytes, is_image=True)
@@ -179,6 +230,7 @@ def process_document(file_bytes, filename):
     return {
         "raw_text": raw_text,
         "layout_json": json.dumps(layout),
+        "tables_json": json.dumps(tables_data),
         "doc_type_hint": doc_type_hint,
     }
 

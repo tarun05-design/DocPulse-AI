@@ -1,22 +1,22 @@
 # DocPulse AI
 
-> **Enterprise Document Intelligence Platform powered by Google Gemini 2.5 Flash, Multimodal OCR, Dense Vector RAG, Flask REST API, PostgreSQL, and Docker Containerization.**
+> **Enterprise Document Intelligence Platform powered by Google Gemini Flash, Multimodal OCR, 384-dim Dense Vector RAG, Flask REST API, PostgreSQL, and Docker Containerization.**
 
 🌐 **Live Demo**: [https://doc-pulse-ai-seven.vercel.app/](https://doc-pulse-ai-seven.vercel.app/)
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-doc--pulse--ai--seven.vercel.app-00C7B7?style=for-the-badge&logo=vercel&logoColor=white)](https://doc-pulse-ai-seven.vercel.app/)
 
 [![Docker](https://img.shields.io/badge/Container-Docker%20%26%20Docker%20Compose-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
-[![Python 3.14](https://img.shields.io/badge/Language-Python%203.14-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Python 3.11+](https://img.shields.io/badge/Language-Python%203.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Flask REST API](https://img.shields.io/badge/Backend-Flask%20REST%20API-000000?logo=flask&logoColor=white)](https://flask.palletsprojects.com/)
-[![Google Gemini 2.5](https://img.shields.io/badge/AI%20Engine-Google%20Gemini%202.5%20Flash-8E44AD?logo=google&logoColor=white)](https://ai.google.dev/)
-[![Vector RAG](https://img.shields.io/badge/Vector%20Search-SentenceTransformers%20RAG-FF6F00?logo=huggingface&logoColor=white)](https://huggingface.co/)
+[![Google Gemini](https://img.shields.io/badge/AI%20Engine-Google%20Gemini%20Flash-8E44AD?logo=google&logoColor=white)](https://ai.google.dev/)
+[![Vector RAG](https://img.shields.io/badge/Vector%20Search-384--dim%20Dense%20RAG-FF6F00?logo=google&logoColor=white)](https://ai.google.dev/)
 [![PyTesseract OCR](https://img.shields.io/badge/OCR-PyTesseract%20%26%20TrOCR-009688)](https://github.com/tesseract-ocr/tesseract)
 [![Database](https://img.shields.io/badge/Database-PostgreSQL%20%2F%20SQLite-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Security](https://img.shields.io/badge/Auth-JWT%20%26%20Bcrypt-D32F2F)](https://jwt.io/)
-[![Tests](https://img.shields.io/badge/Tests-41%20Passed-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-52%20Passed-brightgreen.svg)]()
 
-DocPulse AI is a production-grade AI SaaS platform that transforms unstructured documents (**PDF, DOCX, TXT, PNG, JPG, TIFF, BMP**) into actionable intelligence. It orchestrates optical character recognition, spatial layout parsing, 384-dimensional dense vector embeddings, and Google Gemini neural reasoning to generate executive summaries, audit compliance risks, extract named entities, and power context-grounded Q&A chat.
+DocPulse AI is a production-grade AI SaaS platform that transforms unstructured documents (**PDF, DOCX, TXT, PNG, JPG, TIFF, BMP**) into actionable intelligence. It orchestrates text & table extraction, OCR, 384-dimensional dense vector embeddings, and Google Gemini neural reasoning to generate executive summaries, audit compliance risks, extract structured entities, and power context-grounded Q&A chat.
 
 ---
 
@@ -24,11 +24,11 @@ DocPulse AI is a production-grade AI SaaS platform that transforms unstructured 
 
 | Category | Technologies & Frameworks |
 |---|---|
-| **DevOps & Infrastructure** | **Docker**, **Docker Compose**, **Nginx Web Server**, Pytest Automation Suite (41 Tests) |
-| **AI & Neural Reasoning** | **Google Gemini 2.5 Flash API**, Smart Local Heuristic NLP Engine |
-| **Multimodal OCR & Layout** | **PyTesseract OCR**, PyPDF/pypdf, `python-docx`, LayoutLMv3, TrOCR |
-| **Vector RAG Engine** | `sentence-transformers/all-MiniLM-L6-v2` (384-dim dense embeddings), Cosine Similarity Retrieval |
-| **Backend & Security** | Python 3.14, **Flask REST API**, SQLAlchemy ORM, JWT Bearer Tokens, Bcrypt Password Hashing |
+| **DevOps & Infrastructure** | **Docker**, **Docker Compose**, **Nginx Web Server**, Pytest Automation Suite |
+| **AI & Neural Reasoning** | **Google Gemini Flash API** (`gemini-2.5-flash-lite` + fallback chain), Smart Local Heuristic NLP Engine |
+| **Multimodal OCR & Layout** | **PyTesseract OCR**, `pypdf`, `python-docx` (paragraphs + tables), optional `TrOCR` & `LayoutLMv3` (`requirements-ml.txt`) |
+| **Vector RAG Engine** | **Google Gemini Embeddings** (`models/gemini-embedding-001`, 384-dim) / optional `all-MiniLM-L6-v2`, NumPy Cosine Similarity + Keyword Fallback |
+| **Backend & Security** | Python 3.11+, **Flask REST API**, SQLAlchemy ORM, JWT Bearer Tokens, Bcrypt Password Hashing |
 | **Database & Cloud Storage** | **PostgreSQL**, SQLite (Development), Azure Blob Storage + Local Filesystem Fallback |
 | **Frontend UI/UX** | Modern Vercel/Linear-inspired Glassmorphism Dark Theme, Vanilla JS (No heavy framework overhead), Dynamic Profile Navigation |
 
@@ -36,12 +36,12 @@ DocPulse AI is a production-grade AI SaaS platform that transforms unstructured 
 
 ## 🌟 Key Features & Architecture
 
-- **Multimodal Document Processing**: Automatic text layer extraction for digital PDFs, DOCX parsing via `python-docx`, plain text ingestion, and OCR for scanned images using `PyTesseract` and Hugging Face TrOCR (`microsoft/trocr-base-printed`).
-- **Spatial Layout Parsing**: Preserves document structure, tables, section headers, and bounding boxes via LayoutLMv3 (`microsoft/layoutlmv3-base`).
-- **Google Gemini 2.5 Flash AI Reasoning**: Produces 2-paragraph summaries, audits compliance risks and red flags, generates concrete action items, and classifies document types (Contracts, Invoices, Reports, Resumes).
-- **Dense Vector RAG Chat**: Character sliding-window chunking with `sentence-transformers/all-MiniLM-L6-v2` (384-dim vectors) and cosine similarity retrieval for context-grounded sub-second Q&A.
-- **Smart Hybrid Fallback Engine**: Runs 100% locally offline using custom heuristic NLP algorithms when offline, or supercharged with Google Gemini Cloud AI when connected.
-- **Entity Extraction**: Regex pattern matching for dates and monetary amounts + Hugging Face NER pipeline (`ner`) for person names, organizations, and location tags.
+- **Multimodal Document Processing**: Automatic text layer extraction for digital PDFs (`pypdf`), DOCX paragraph & table parsing via `python-docx`, plain text ingestion, and OCR for scanned images using `PyTesseract` (with optional Hugging Face `TrOCR` via `requirements-ml.txt`).
+- **Structural & Spatial Layout Parsing**: Captures page-level PDF structure, DOCX tables (`tables_json`), and optional Hugging Face `LayoutLMv3` token-classification (`tokens`, `boxes`, `predicted_labels`) when `DISABLE_HEAVY_MODELS=false`.
+- **Google Gemini Flash AI Reasoning**: Produces executive summaries, audits compliance risks and red flags, generates concrete action items, and classifies document types (Contracts, Invoices, Reports, Resumes) with fast REST timeouts and multi-model fallback.
+- **384-Dim Dense Vector RAG Chat**: Character sliding-window chunking with 384-dimensional dense neural embeddings (`models/gemini-embedding-001` via Gemini API out-of-the-box, or optional local `sentence-transformers/all-MiniLM-L6-v2` via `requirements-ml.txt`) and NumPy cosine similarity retrieval, with stopword-filtered keyword fallback when offline without ML extras.
+- **Smart Hybrid Fallback Engine**: Runs 100% locally offline using custom heuristic NLP algorithms when no API key is present, or supercharged with Google Gemini Cloud AI when connected.
+- **Entity Extraction**: Fast deterministic regex pattern matching for dates, monetary amounts, emails, and phone numbers, paired with Gemini semantic reasoning downstream.
 - **Production Vercel/Linear Frontend**: High-converting glassmorphism dark theme (`#07080c`), 4-step interactive pipeline cards, dynamic Profile header menu, live background processing polling, and mobile-responsive layout.
 - **Enterprise Isolation & Security**: Bcrypt password hashing, JWT bearer token authentication, user-isolated database records, and Azure Blob Storage abstraction with local filesystem fallback.
 
@@ -60,14 +60,15 @@ DocPulse-AI/
 │   │   ├── services/
 │   │   │   ├── blob_storage.py     # Azure Blob Storage + Local Filesystem Fallback
 │   │   │   ├── ocr_pipeline.py     # PyPDF/PyTesseract/python-docx/TrOCR/LayoutLMv3
-│   │   │   ├── entity_extraction.py # Regex + NER named entity extraction
-│   │   │   ├── gemini_service.py   # Gemini 2.5 Flash reasoning + Local Smart Fallback
-│   │   │   └── embeddings.py       # SentenceTransformers chunking + vector search
+│   │   │   ├── entity_extraction.py # Deterministic regex entity extraction (dates, amounts, emails, phones)
+│   │   │   ├── gemini_service.py   # Gemini Flash reasoning + Local Smart Fallback
+│   │   │   └── embeddings.py       # 384-dim Gemini / SentenceTransformers vector search + keyword fallback
 │   │   ├── models.py        # SQLAlchemy Models (Users, Documents, Extracted_Text, Entities, Embeddings, Chat_History)
 │   │   └── config.py        # Environment & Database Configuration
-│   ├── tests/               # Pytest suite (41 passing tests covering auth, docs, RAG, services)
+│   ├── tests/               # Pytest suite (auth, docs, RAG, services)
 │   ├── run.py               # Flask application entry point
-│   ├── requirements.txt     # Python dependencies
+│   ├── requirements.txt     # Core Python dependencies (includes Gemini API & Embeddings)
+│   ├── requirements-ml.txt  # Optional local PyTorch / HuggingFace extras (SentenceTransformers, LayoutLMv3, TrOCR)
 │   ├── .env.example         # Template environment variables
 │   ├── .dockerignore
 │   └── Dockerfile
@@ -109,7 +110,14 @@ cp .env.example .env
 Open `backend/.env` and add your Google Gemini API Key:
 ```env
 GEMINI_API_KEY=AIzaSy...your_gemini_api_key...
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-2.5-flash-lite
+GEMINI_EMBEDDING_MODEL=models/gemini-embedding-001
+```
+
+*(Optional)* To run local Hugging Face models (`all-MiniLM-L6-v2`, `LayoutLMv3`, `TrOCR`) offline instead of cloud embeddings:
+```bash
+pip install -r requirements-ml.txt
+# Set DISABLE_HEAVY_MODELS=false in backend/.env
 ```
 
 Launch Flask REST server:

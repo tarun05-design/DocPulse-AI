@@ -1,13 +1,14 @@
 """
-Chunking + embeddings for semantic search ("chat with document").
+Chunking + dense vector embeddings for semantic RAG ("chat with document").
 
-Uses sentence-transformers locally (no API cost per chunk). Vectors are
-stored as JSON in the Embeddings table for simplicity; swap for pgvector /
-Azure AI Search in production for real similarity search at scale.
-
-Gracefully falls back when the embedding model is unavailable — documents
-are still uploaded and analyzed by Gemini, but chat won't be grounded in
-retrieval until the model is available.
+Embedding priority order:
+  1. Local SentenceTransformer (all-MiniLM-L6-v2, 384-dim) when
+     DISABLE_HEAVY_MODELS=false and optional ML extras (requirements-ml.txt)
+     are installed.
+  2. Google Gemini Embeddings API (models/gemini-embedding-001, 384-dim)
+     when GEMINI_API_KEY is configured — zero extra RAM or PyTorch weight.
+  3. Stopword-filtered keyword overlap fallback when completely offline
+     without ML models or API credentials.
 """
 import json
 import logging
@@ -20,14 +21,18 @@ logger = logging.getLogger(__name__)
 _embedding_model = None
 _model_load_failed = False
 
+GEMINI_EMBED_FALLBACKS = ["models/gemini-embedding-001", "models/gemini-embedding-2"]
+GEMINI_EMBED_TIMEOUT = 12
+GEMINI_BATCH_SIZE = 50
+
 
 def _get_model():
     global _embedding_model, _model_load_failed
     try:
-        if current_app.config.get("DISABLE_HEAVY_MODELS", False):
+        if current_app.config.get("DISABLE_HEAVY_MODELS", True):
             return None
     except Exception:
-        pass
+        return None
     if _model_load_failed:
         return None
     if _embedding_model is None:
@@ -37,10 +42,54 @@ def _get_model():
             logger.info("Loading embedding model: %s", model_name)
             _embedding_model = SentenceTransformer(model_name)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Could not load embedding model: %s. Chat retrieval will use zero-RAM search.", exc)
+            logger.warning("Could not load local SentenceTransformer: %s", exc)
             _model_load_failed = True
             return None
     return _embedding_model
+
+
+def _embed_with_gemini(texts, task_type):
+    """Encode one or more strings into dense float vectors using Gemini Embeddings API."""
+    if not texts:
+        return []
+    try:
+        api_key = (current_app.config.get("GEMINI_API_KEY") or "").strip()
+        if len(api_key) < 5:
+            return None
+        primary = current_app.config.get("GEMINI_EMBEDDING_MODEL", "models/gemini-embedding-001")
+        dim = int(current_app.config.get("EMBEDDING_DIM", 384))
+    except Exception:
+        return None
+
+    try:
+        import google.generativeai as genai
+        genai.configure(api_key=api_key, transport="rest")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Gemini embedding client unavailable: %s", exc)
+        return None
+
+    candidates = [primary] + [m for m in GEMINI_EMBED_FALLBACKS if m != primary]
+    for model_name in candidates:
+        try:
+            all_vecs = []
+            for start in range(0, len(texts), GEMINI_BATCH_SIZE):
+                batch = texts[start:start + GEMINI_BATCH_SIZE]
+                res = genai.embed_content(
+                    model=model_name,
+                    content=batch if len(batch) > 1 else batch[0],
+                    task_type=task_type,
+                    output_dimensionality=dim,
+                    request_options={"timeout": GEMINI_EMBED_TIMEOUT},
+                )
+                vecs = res.get("embedding", [])
+                if vecs and isinstance(vecs[0], (int, float)):
+                    vecs = [vecs]
+                all_vecs.extend(vecs)
+            if len(all_vecs) == len(texts):
+                return all_vecs
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Gemini embedding model '%s' failed (%s), trying fallback...", model_name, exc)
+    return None
 
 
 def chunk_text(text, chunk_size=800, overlap=100):
@@ -57,36 +106,46 @@ def chunk_text(text, chunk_size=800, overlap=100):
 
 
 def embed_chunks(chunks):
-    """Returns list of (chunk_text, vector_json). Returns text with empty vector if model unavailable."""
+    """Returns list of (chunk_text, vector_json) using SentenceTransformer, Gemini Embeddings, or empty fallback."""
     if not chunks:
         return []
     model = _get_model()
-    if model is None:
-        logger.info("Embedding model unavailable — storing chunk text for keyword search")
-        return [(c, json.dumps([])) for c in chunks]
-    try:
-        vectors = model.encode(chunks)
-        return [(c, json.dumps(v.tolist())) for c, v in zip(chunks, vectors)]
-    except Exception as exc:
-        logger.warning("Embedding encoding failed (%s) — storing raw text", exc)
-        return [(c, json.dumps([])) for c in chunks]
+    if model is not None:
+        try:
+            vectors = model.encode(chunks)
+            return [(c, json.dumps(v.tolist())) for c, v in zip(chunks, vectors)]
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Local embedding encoding failed (%s) — trying Gemini embeddings", exc)
+
+    gemini_vecs = _embed_with_gemini(chunks, task_type="retrieval_document")
+    if gemini_vecs is not None:
+        return [(c, json.dumps(v)) for c, v in zip(chunks, gemini_vecs)]
+
+    logger.info("No embedding model/API available — storing chunk text for keyword search")
+    return [(c, json.dumps([])) for c in chunks]
 
 
 def embed_query(query):
-    """Returns query vector or None if model unavailable."""
+    """Returns query vector (np.ndarray) or None if no embedding backend is available."""
+    if not query or not query.strip():
+        return None
     model = _get_model()
-    if model is None:
-        return None
-    try:
-        return model.encode([query])[0]
-    except Exception:
-        return None
+    if model is not None:
+        try:
+            return model.encode([query])[0]
+        except Exception:  # noqa: BLE001
+            pass
+
+    gemini_vecs = _embed_with_gemini([query], task_type="retrieval_query")
+    if gemini_vecs:
+        return np.array(gemini_vecs[0], dtype=float)
+    return None
 
 
 def top_k_chunks(query, embedding_rows, k=4):
     """
     embedding_rows: list of Embedding model instances (with .chunk_text and .vector)
-    Returns the k most relevant chunk texts by vector or keyword similarity.
+    Returns the k most relevant chunk texts by cosine vector similarity or keyword fallback.
     """
     if not embedding_rows:
         return []

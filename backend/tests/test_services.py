@@ -133,7 +133,13 @@ class TestOcrAndEmbeddingsRegressions:
             with patch.object(ocr_pipeline, "_get_trocr_pipeline", return_value=None):
                 assert isinstance(ocr_pipeline._ocr_image(img_bytes), str)
             layout = ocr_pipeline.extract_layout(img_bytes, is_image=True)
-            assert layout == {"tokens": [], "boxes": []}
+            assert layout == {
+                "method": "image_metadata",
+                "width": 32,
+                "height": 32,
+                "tokens": [],
+                "boxes": [],
+            }
 
     def test_docx_extracts_tables(self):
         import io
@@ -172,3 +178,101 @@ class TestOcrAndEmbeddingsRegressions:
         aware = datetime(2026, 12, 16, 10, 0, 0, tzinfo=timezone.utc)
         assert _format_utc(naive) == "2026-12-16T10:00:00Z"
         assert _format_utc(aware) == "2026-12-16T10:00:00Z"
+
+    def test_gemini_dense_vector_rag_pipeline(self, app):
+        from types import SimpleNamespace
+        import google.generativeai as genai
+        from app.services import embeddings
+
+        def fake_embed_content(**kwargs):
+            content = kwargs["content"]
+            if isinstance(content, list):
+                return {
+                    "embedding": [
+                        [0.0, 1.0, 0.0],  # chunk 0: unrelated
+                        [0.98, 0.02, 0.0],  # chunk 1: closest to query
+                    ]
+                }
+            return {"embedding": [1.0, 0.0, 0.0]}
+
+        with app.app_context():
+            app.config["GEMINI_API_KEY"] = "test-api-key-12345"
+            try:
+                with patch.object(genai, "configure"), patch.object(genai, "embed_content", side_effect=fake_embed_content):
+                    paired = embeddings.embed_chunks(["Weather report", "Contract indemnity cap"])
+                    assert len(paired) == 2
+                    assert json.loads(paired[0][1]) == [0.0, 1.0, 0.0]
+                    rows = [SimpleNamespace(chunk_text=c, vector=v) for c, v in paired]
+                    hits = embeddings.top_k_chunks("liability cap", rows, k=1)
+                    assert hits == ["Contract indemnity cap"]
+            finally:
+                app.config["GEMINI_API_KEY"] = ""
+
+    def test_extract_layout_runs_model_when_enabled(self, app):
+        import io
+        from types import SimpleNamespace
+        from PIL import Image
+        from app.services import ocr_pipeline
+
+        buf = io.BytesIO()
+        Image.new("RGB", (32, 32), color="white").save(buf, format="PNG")
+
+        class FakeTensor:
+            def __init__(self, data):
+                self._data = data
+
+            def __getitem__(self, idx):
+                return self._data[idx]
+
+            def argmax(self, _dim):
+                return FakeTensor([FakeTensor(self._data[0])])
+
+            def tolist(self):
+                return self._data
+
+        class FakeProcessor:
+            tokenizer = SimpleNamespace(convert_ids_to_tokens=lambda ids: ["Invoice", "$50"])
+
+            def __call__(self, _img, return_tensors=None):
+                return {"input_ids": [[1, 2]], "bbox": [FakeTensor([[0, 0, 10, 10], [12, 0, 20, 10]])]}
+
+        called = {"count": 0}
+
+        class FakeModel:
+            config = SimpleNamespace(id2label={0: "O", 1: "B-TOTAL"})
+
+            def __call__(self, **_kwargs):
+                called["count"] += 1
+                return SimpleNamespace(logits=FakeTensor([[0, 1]]))
+
+        with app.app_context():
+            app.config["DISABLE_HEAVY_MODELS"] = False
+            try:
+                with patch.object(ocr_pipeline, "_get_layout_pipeline", return_value=(FakeProcessor(), FakeModel())):
+                    res = ocr_pipeline.extract_layout(buf.getvalue(), is_image=True)
+                assert called["count"] == 1
+                assert res["method"] == "layoutlmv3"
+                assert res["tokens"] == ["Invoice", "$50"]
+                assert res["predicted_labels"] == ["O", "B-TOTAL"]
+            finally:
+                app.config["DISABLE_HEAVY_MODELS"] = True
+
+    def test_process_document_docx_populates_tables_and_layout(self):
+        import io
+        from docx import Document as DocxDocument
+        from app.services.ocr_pipeline import process_document
+
+        doc = DocxDocument()
+        doc.add_paragraph("Quarterly Revenue Report")
+        table = doc.add_table(rows=1, cols=2)
+        table.cell(0, 0).text = "Q4"
+        table.cell(0, 1).text = "$1.2M"
+        buf = io.BytesIO()
+        doc.save(buf)
+
+        out = process_document(buf.getvalue(), "q4_report.docx")
+        tables = json.loads(out["tables_json"])
+        layout = json.loads(out["layout_json"])
+        assert tables[0]["rows"] == [["Q4", "$1.2M"]]
+        assert layout["method"] == "python-docx"
+        assert layout["table_count"] == 1

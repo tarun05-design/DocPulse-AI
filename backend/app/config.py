@@ -30,6 +30,8 @@ class Config:
 
     GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
     GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash-lite")
+    GEMINI_EMBEDDING_MODEL = os.environ.get("GEMINI_EMBEDDING_MODEL", "models/gemini-embedding-001")
+    EMBEDDING_DIM = int(os.environ.get("EMBEDDING_DIM", "384"))
 
     HF_OCR_MODEL = os.environ.get("HF_OCR_MODEL", "microsoft/trocr-base-printed")
     HF_LAYOUT_MODEL = os.environ.get("HF_LAYOUT_MODEL", "microsoft/layoutlmv3-base")

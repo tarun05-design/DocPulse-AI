@@ -90,6 +90,7 @@ def _process_document_sync(doc, file_bytes):
             document_id=doc.id,
             raw_text=raw_text,
             layout_json=extraction["layout_json"],
+            tables_json=extraction.get("tables_json", "[]"),
         )
         db.session.add(et)
 

@@ -1,0 +1,6 @@
+# Optional local Hugging Face / PyTorch ML models (not required when using Gemini Embeddings API).
+# Install with: pip install -r requirements-ml.txt
+# Enable in .env with: DISABLE_HEAVY_MODELS=false
+sentence-transformers>=2.6.0
+transformers>=4.40.0
+torch>=2.2.0
